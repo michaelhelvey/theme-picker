@@ -1,0 +1,22 @@
+{
+  "name": "theme-picker-but-good",
+  "private": true,
+  "type": "module",
+  "module": "src/index.ts",
+  "scripts": {
+    "prepare": "vp config",
+    "format": "vp fmt",
+    "lint": "vp lint --fix",
+    "check": "vp check",
+    "validate": "bun run format && bun run lint && bun run check && bun test",
+    "dev": "bun run ./src/index.ts",
+    "setup": "bun run ./scripts/install.ts"
+  },
+  "devDependencies": {
+    "@michaelhelvey/vite-config": "2.0.8",
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.1.0-beta",
+    "vite-plus": "^1.8.0",
+    "zod": "4.6.7"
+  }
+}

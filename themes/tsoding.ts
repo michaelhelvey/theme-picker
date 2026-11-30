@@ -1,7 +1,7 @@
 export default {
   ghostty: {
     font: {
-      fontFamily: "MonoLisaCode",
+      fontFamily: "Iosevka",
       fontThicken: true,
       fontSize: 13,
     },
@@ -25,8 +25,8 @@ return {
 			require("gruber-darker").setup({
 				bold = true,
 				italic = {
-					strings = true,
-					comments = true,
+					strings = false,
+					comments = false,
 					operators = false,
 				},
 			})

@@ -152,7 +152,11 @@ return {
       end
 
       load()
-      vim.api.nvim_create_autocmd('OptionSet', { pattern = 'background', callback = load })
+      vim.api.nvim_create_autocmd('OptionSet', {
+        group = vim.api.nvim_create_augroup('theme-picker-colors', { clear = true }),
+        pattern = 'background',
+        callback = load,
+      })
     end,
   },
   {

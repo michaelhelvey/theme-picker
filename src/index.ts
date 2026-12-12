@@ -128,38 +128,11 @@ export type Theme = {
       path: string;
       content: string;
     }[];
-    theme:
-      | {
-          type: "builtin";
-          name: string;
-        }
-      | {
-          type: "custom";
-          background: string;
-          foreground: string;
-          cursorColor: string;
-          cursorText: string;
-          selectionBackground: string;
-          selectionForeground: string;
-          palette: [
-            string,
-            string,
-            string,
-            string,
-            string,
-            string,
-            string,
-            string,
-            string,
-            string,
-            string,
-            string,
-            string,
-            string,
-            string,
-            string,
-          ];
-        };
+    theme: {
+      type: "builtin";
+      /** A Ghostty `theme` value: one name, or a list such as `dark:A,light:B`. */
+      name: string;
+    };
   };
   neovim: {
     target: string;
@@ -233,6 +206,20 @@ function parseGhosttyConfig(fileContents: string): Record<string, string> {
   return result;
 }
 
+/**
+ * Config keys that override the colors of the `theme` setting. The theme owns the colors, thus
+ * these keys must not stay in the config.
+ */
+const GHOSTTY_COLOR_KEYS = [
+  "background",
+  "foreground",
+  "cursor-color",
+  "cursor-text",
+  "selection-background",
+  "selection-foreground",
+  "palette",
+];
+
 function applyGhosttyTheme(
   theme: GhosttyTheme,
   config: Record<string, string>,
@@ -245,39 +232,10 @@ function applyGhosttyTheme(
   result["font-family-italic"] = fontFamily;
   result["font-family-bold-italic"] = fontFamily;
   result["font-size"] = String(theme.font.fontSize);
-  if (theme.font.fontThicken !== undefined) {
-    result["font-thicken"] = String(theme.font.fontThicken);
-  }
+  result["font-thicken"] = String(theme.font.fontThicken ?? false);
+  result["theme"] = theme.theme.name;
 
-  if (theme.theme.type === "builtin") {
-    result["theme"] = theme.theme.name;
-    return result;
-  }
-
-  const {
-    background,
-    foreground,
-    cursorColor,
-    cursorText,
-    selectionBackground,
-    selectionForeground,
-    palette,
-  } = theme.theme;
-
-  delete result["theme"];
-  result["background"] = background;
-  result["foreground"] = foreground;
-  result["cursor-color"] = cursorColor;
-  result["cursor-text"] = cursorText;
-  result["selection-background"] = selectionBackground;
-  result["selection-foreground"] = selectionForeground;
-
-  /*
-   * Ghostty requires one `palette = N=COLOR` line per palette entry, so the
-   * repeated lines are encoded in a single value. `writeGhosttyConfig` emits
-   * the key once, so the remaining lines spell out the key themselves.
-   */
-  result["palette"] = palette.map((color, index) => `${index}=${color}`).join("\npalette = ");
+  for (const key of GHOSTTY_COLOR_KEYS) delete result[key];
 
   return result;
 }
@@ -337,67 +295,63 @@ function findGhosttyTheme(name: string): string | undefined {
   );
 }
 
-function builtinThemeNames(name: string): string[] {
-  return name
-    .split(",")
-    .map((entry) => entry.replace(/^\s*(dark|light):\s*/, "").trim())
-    .filter((entry) => entry.length > 0);
-}
+type Appearance = "dark" | "light";
+const APPEARANCES: Appearance[] = ["dark", "light"];
 
 /**
- * Writes the custom colors of a theme to a Ghostty theme file that Rex can import. Rex imports
- * Ghostty theme files, so this file bridges the custom Ghostty colors to Rex.
+ * Gets the theme name that a Ghostty `theme` value uses for an appearance. The value is one name
+ * for all appearances, or a list such as `dark:A,light:B`.
  */
-function writeCustomGhosttyTheme(theme: GhosttyTheme): string {
-  assert.ok(theme.theme.type === "custom", "expected a custom Ghostty theme");
-  const {
-    background,
-    foreground,
-    cursorColor,
-    cursorText,
-    selectionBackground,
-    selectionForeground,
-    palette,
-  } = theme.theme;
-  const contents = [
-    `background = ${background}`,
-    `foreground = ${foreground}`,
-    `cursor-color = ${cursorColor}`,
-    `cursor-text = ${cursorText}`,
-    `selection-background = ${selectionBackground}`,
-    `selection-foreground = ${selectionForeground}`,
-    ...palette.map((color, index) => `palette = ${index}=${color}`),
-    "",
-  ].join("\n");
+function builtinThemeName(name: string, appearance: Appearance): string {
+  const entries = name.split(",").map((entry) => entry.trim());
+  const prefix = `${appearance}:`;
+  const selected =
+    entries
+      .find((entry) => entry.startsWith(prefix))
+      ?.slice(prefix.length)
+      .trim() ?? entries.find((entry) => !/^(dark|light):/.test(entry));
+  assert.ok(selected, `Ghostty theme '${name}' has no ${appearance} theme`);
 
-  const themePath = path.join(os.tmpdir(), "theme-picker-ghostty-theme");
-  fs.writeFileSync(themePath, contents);
-  return themePath;
-}
-
-function rexThemePaths(theme: GhosttyTheme): string[] {
-  if (theme.theme.type === "custom") return [writeCustomGhosttyTheme(theme)];
-
-  return builtinThemeNames(theme.theme.name)
-    .map(findGhosttyTheme)
-    .filter((themePath): themePath is string => themePath !== undefined);
+  return selected;
 }
 
 /**
  * Creates an ApplicationThemeWriter for Rex. Rex imports Ghostty theme files, so this writer
- * imports the Ghostty theme and writes the font settings to the Rex preferences.
+ * imports the Ghostty theme, selects it for each appearance, and writes the font settings to the
+ * Rex preferences.
  */
 function rexThemeWriter(logger: Logger, theme: GhosttyTheme) {
   return {
     name: "Rex",
     apply: () => {
-      for (const themePath of rexThemePaths(theme)) {
+      const names = APPEARANCES.map((appearance) => builtinThemeName(theme.theme.name, appearance));
+      const themePaths = [...new Set(names)]
+        .map(findGhosttyTheme)
+        .filter((themePath): themePath is string => themePath !== undefined);
+
+      for (const themePath of themePaths) {
         runCommand(logger, "rex", [
           "--autostart=false",
           "do",
           "client.theme.import",
           `path=${themePath}`,
         ]);
+      }
+
+      /*
+       * Import adds or updates a theme by file name, but it does not select a theme that Rex
+       * already has. Rex refuses a theme that does not match the appearance, e.g. a dark theme for
+       * light mode.
+       */
+      for (const appearance of APPEARANCES) {
+        const name = builtinThemeName(theme.theme.name, appearance);
+        const selected = runCommand(logger, "rex", [
+          "--autostart=false",
+          "do",
+          `client.setting.themes.${appearance}.palette`,
+          `value=${name}`,
+        ]);
+        if (!selected) logger.info(`Rex did not select '${name}' for ${appearance} mode`);
       }
 
       runCommand(logger, "defaults", [
@@ -465,9 +419,12 @@ function nvimServerAddresses(): string[] {
 /**
  * Builds the Lua that makes a running Neovim read the new theme. The theme is a lazy.nvim spec,
  * so the script reloads the spec and then reloads each plugin from it, which runs its `config`.
+ * Themes put their autocommands in the `theme-picker-colors` group. The script deletes this group,
+ * thus the autocommands of the previous theme do not load it again.
  */
 function neovimReloadScript(themePath: string): string {
   return `(function()
+pcall(vim.api.nvim_del_augroup_by_name, 'theme-picker-colors')
 local target = ${JSON.stringify(themePath)}
 local ok, spec = pcall(dofile, target)
 if not ok then

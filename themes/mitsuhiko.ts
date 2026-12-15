@@ -182,7 +182,7 @@ return {
 
       vim.o.background = background
       load()
-      vim.api.nvim_create_autocmd('OptionSet', { pattern = 'background', callback = load })
+      vim.api.nvim_create_autocmd('OptionSet', { pattern = 'background', nested = true, callback = load })
     end,
   },
   {

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, inspect } from "node:util";
+import { z } from "zod";
 
 const USAGE = `
 theme v1.0.0
@@ -152,15 +153,25 @@ function expandHome(filePath: string): string {
   return filePath;
 }
 
+/**
+ * The maximum time for one external command. A healthy command finishes in less than 200ms. An
+ * application that does not respond (e.g. a Neovim that waits at a prompt) must not stop the CLI.
+ */
+const COMMAND_TIMEOUT_MS = 500;
+const TimeoutError = z.object({ code: z.literal("ETIMEDOUT") });
+
 function runCommand(logger: Logger, command: string, args: string[]): boolean {
-  const result = cp.spawnSync(command, args, { encoding: "utf-8" });
+  const result = cp.spawnSync(command, args, { encoding: "utf-8", timeout: COMMAND_TIMEOUT_MS });
+  if (TimeoutError.safeParse(result.error).success) {
+    logger.info(`'${command} ${args[0]}' did not finish in ${COMMAND_TIMEOUT_MS}ms, skipped`);
+    return false;
+  }
   if (result.error) {
     logger.debug(`could not start '${command}': ${result.error.message}`);
     return false;
   }
   if (result.status !== 0) {
-    const detail = result.stderr.trim();
-    logger.debug(`'${command}' exited with status ${result.status}${detail ? `: ${detail}` : ""}`);
+    logger.debug(`'${command}' exited with status ${result.status}: ${result.stderr.trim()}`);
     return false;
   }
 
@@ -299,20 +310,56 @@ type Appearance = "dark" | "light";
 const APPEARANCES: Appearance[] = ["dark", "light"];
 
 /**
- * Gets the theme name that a Ghostty `theme` value uses for an appearance. The value is one name
- * for all appearances, or a list such as `dark:A,light:B`.
+ * The Rex theme slots that show a Ghostty `theme` value. Rex has one theme slot for each
+ * appearance and refuses a theme that does not match the slot, e.g. a dark theme in the light slot.
  */
-function builtinThemeName(name: string, appearance: Appearance): string {
-  const entries = name.split(",").map((entry) => entry.trim());
-  const prefix = `${appearance}:`;
-  const selected =
-    entries
+type RexThemeSlots = [appearance: Appearance, name: string][];
+
+/**
+ * Gets the appearance of a Ghostty theme file from the luminance of its background color.
+ */
+function ghosttyThemeAppearance(name: string): Appearance {
+  const themePath = findGhosttyTheme(name);
+  assert.ok(themePath, `could not find Ghostty theme file for '${name}'`);
+
+  const background = parseGhosttyConfig(fs.readFileSync(themePath, "utf-8"))["background"];
+  const hex = background?.match(/^#?([0-9a-f]{6})$/i)?.[1];
+  assert.ok(hex, `Ghostty theme '${name}' has no '#rrggbb' background, received ${background}`);
+
+  const luminance = [0.2126, 0.7152, 0.0722].reduce(
+    (sum, weight, i) => sum + (weight * parseInt(hex.slice(i * 2, i * 2 + 2), 16)) / 255,
+    0,
+  );
+
+  return luminance < 0.5 ? "dark" : "light";
+}
+
+/**
+ * Converts a Ghostty `theme` value into Rex theme slots. A list such as `dark:A,light:B` fills
+ * each slot. One name fills only the slot of its appearance, and the other slot keeps its theme.
+ *
+ * @example
+ * rexThemeSlots("dark:Night Owl,light:dayowl");
+ * // [["dark", "Night Owl"], ["light", "dayowl"]]
+ * rexThemeSlots("Carbonfox");
+ * // [["dark", "Carbonfox"]]
+ */
+function rexThemeSlots(value: string): RexThemeSlots {
+  const entries = value.split(",").map((entry) => entry.trim());
+
+  if (entries.length === 1 && !/^(dark|light):/.test(value)) {
+    return [[ghosttyThemeAppearance(value), value]];
+  }
+
+  return APPEARANCES.map((appearance): [Appearance, string] => {
+    const prefix = `${appearance}:`;
+    const name = entries
       .find((entry) => entry.startsWith(prefix))
       ?.slice(prefix.length)
-      .trim() ?? entries.find((entry) => !/^(dark|light):/.test(entry));
-  assert.ok(selected, `Ghostty theme '${name}' has no ${appearance} theme`);
-
-  return selected;
+      .trim();
+    assert.ok(name, `Ghostty theme '${value}' has no ${appearance} theme`);
+    return [appearance, name];
+  });
 }
 
 /**
@@ -324,9 +371,11 @@ function rexThemeWriter(logger: Logger, theme: GhosttyTheme) {
   return {
     name: "Rex",
     apply: () => {
-      const names = APPEARANCES.map((appearance) => builtinThemeName(theme.theme.name, appearance));
-      const themePaths = [...new Set(names)]
-        .map(findGhosttyTheme)
+      const slots = rexThemeSlots(theme.theme.name);
+      logger.debug("selected Rex themes", slots);
+
+      const themePaths = slots
+        .map(([, name]) => findGhosttyTheme(name))
         .filter((themePath): themePath is string => themePath !== undefined);
 
       for (const themePath of themePaths) {
@@ -340,11 +389,9 @@ function rexThemeWriter(logger: Logger, theme: GhosttyTheme) {
 
       /*
        * Import adds or updates a theme by file name, but it does not select a theme that Rex
-       * already has. Rex refuses a theme that does not match the appearance, e.g. a dark theme for
-       * light mode.
+       * already has.
        */
-      for (const appearance of APPEARANCES) {
-        const name = builtinThemeName(theme.theme.name, appearance);
+      for (const [appearance, name] of slots) {
         const selected = runCommand(logger, "rex", [
           "--autostart=false",
           "do",

@@ -12,7 +12,7 @@ export default {
   },
   neovim: {
     target: "~/.config/nvim/lua/custom/colors.lua",
-    code: `-- Theme: cattpuccin (Catppuccin Mocha / Catppuccin Latte)
+    code: `-- Theme: catppuccin (Catppuccin Mocha / Catppuccin Latte)
 -- Managed by theme-picker. Do not edit manually.
 --
 -- The theme follows 'background'. Before Neovim loads the config, it asks the terminal for its

@@ -31,6 +31,7 @@ return {
     config = function()
       vim.o.showmode = false
       vim.g.lightline = {
+        enable = { statusline = 1, tabline = 0 },
         active = {
           left = {
             { 'mode',     'paste' },
